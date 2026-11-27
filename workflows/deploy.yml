@@ -73,6 +73,7 @@ jobs:
           LFTP_PASSWORD: ${{ secrets[format('{0}_FTP_PASSWORD', matrix.venue.secrets)] }}
           VERIFY_CERT: ${{ vars.FTP_VERIFY_CERT || 'yes' }}
         run: |
+          set -o pipefail
           if [ -z "$FTP_SERVER" ] || [ -z "$FTP_USERNAME" ] || [ -z "$LFTP_PASSWORD" ]; then
             echo "::error::mancano i secrets ${{ matrix.venue.secrets }}_FTP_SERVER, ${{ matrix.venue.secrets }}_FTP_USERNAME, ${{ matrix.venue.secrets }}_FTP_PASSWORD"; exit 1
           fi
@@ -92,7 +93,7 @@ jobs:
           EOF
           docker run --rm --network host -e LFTP_PASSWORD \
             -v "$RUNNER_TEMP/out:/out:ro" -v "$RUNNER_TEMP/deploy.lftp:/deploy.lftp:ro" alpine:3.20 \
-            sh -c 'apk add -q --no-cache lftp && lftp -f /deploy.lftp' | grep -v '^Transferring\|^Making\|^Removing' | tail -40
+            sh -c 'apk add -q --no-cache lftp && lftp -f /deploy.lftp' | tail -15
 
       - name: Verifica che il sito risponda
         run: |
