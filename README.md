@@ -11,6 +11,7 @@ codex-mcp/   connettore MCP per Codex (prenotazioni)
 tools/       assemble.sh (compone il sito da pubblicare), sync.sh (porta il motore in un marchio),
              build_media.py, build_pattern.py, config/migrate.php (config.php unico sul server), golive/
 workflows/   workflow GitHub Actions uguali per tutti i marchi: deploy, config, golive
+docs/        documentazione: sito.md (motore del sito), prenotazioni.md (modulo prenotazioni e pagamenti)
 VERSION      versione del motore
 ```
 
