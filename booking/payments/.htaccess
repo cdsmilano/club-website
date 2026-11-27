@@ -1,13 +1,10 @@
 # Link di pagamento: /booking/payments/<importo> oppure /booking/payments/<nickname>/<importo>
-# Tutti gli indirizzi passano da index.php. Immagini e librerie stanno fisicamente in ../restaurant/ ma si possono
-# chiamare anche da qui, così nei locali senza ristorante la parola "restaurant" non compare in nessun indirizzo.
+# Tutti gli indirizzi passano da index.php, che nei locali senza ristorante serve da qui anche pannello, API, logo e
+# librerie (fisicamente in ../restaurant/): la parola "restaurant" non compare in nessun indirizzo.
 Options -Indexes
 DirectoryIndex index.php
 <IfModule mod_rewrite.c>
   RewriteEngine On
-  RewriteCond %{REQUEST_FILENAME} !-f
-  RewriteCond %{DOCUMENT_ROOT}/booking/restaurant/$1 -f
-  RewriteRule ^(vendor/.+|[A-Za-z0-9._-]+\.(?:png|webp|jpg|svg))$ ../restaurant/$1 [L]
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteRule ^ index.php [L]
 </IfModule>

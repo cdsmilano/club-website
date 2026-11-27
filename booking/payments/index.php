@@ -39,7 +39,7 @@ if ($payOnly && ($seg === ['api.php'] || $seg === ['connect'])) {
     require dirname(__DIR__) . '/restaurant/' . ($seg === ['connect'] ? 'connect.php' : 'api.php');
     exit;
 }
-// immagini (logo) e librerie: di norma le serve il server (vedi .htaccess); senza regole di riscrittura passano da qui
+// immagini (logo) e librerie del modulo, che stanno fisicamente nella cartella dell'applicazione
 if ($payOnly && preg_match('#^(?:vendor/[A-Za-z0-9._/-]+|[A-Za-z0-9._-]+)\.(png|webp|jpg|svg|css|js)$#', $path, $m) && !str_contains($path, '..')
     && is_file($f = dirname(__DIR__) . '/restaurant/' . $path) && ($m[1] !== 'js' && $m[1] !== 'css' || str_starts_with($path, 'vendor/'))) {
     header_remove('Content-Security-Policy'); header_remove('Cache-Control'); header_remove('X-Robots-Tag');
