@@ -19,7 +19,7 @@
 }
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: var(--header-h); }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 350 17px/1.65 var(--font); letter-spacing: .01em; -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 350 var(--text-size, 17px)/var(--text-leading, 1.65) var(--font); letter-spacing: .01em; -webkit-font-smoothing: antialiased; }
 img, video { display: block; max-width: 100%; height: auto; }
 a { color: inherit; }
 p { margin: 0 0 1em; }
