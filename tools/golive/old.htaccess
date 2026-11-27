@@ -1,0 +1,11 @@
+# Archivio del vecchio sito WordPress: non raggiungibile dal web.
+# Restano visibili solo immagini, PDF e video in wp-content/uploads (vecchi link, email, locandine).
+Options -Indexes
+<FilesMatch "\.(php\d?|phtml|phar|sql|gz|tgz|zip|log|ini|bak|txt|html?|json|xml|csv|wpress)$">
+  Require all denied
+</FilesMatch>
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^wp-content/uploads/.+\.(jpe?g|png|gif|webp|svg|pdf|mp4|ico)$ - [L,NC]
+  RewriteRule ^ - [F]
+</IfModule>

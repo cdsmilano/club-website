@@ -1,0 +1,14 @@
+{
+  "name": "justme-book-restaurant-mcp",
+  "version": "1.2.0",
+  "description": "Server MCP per gestire le prenotazioni Justme (Codex, Claude)",
+  "type": "module",
+  "bin": { "justme-mcp": "mcp.js" },
+  "scripts": { "start": "node mcp.js" },
+  "engines": { "node": ">=20" },
+  "private": true,
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.1",
+    "zod": "^4.6.5"
+  }
+}

@@ -1,0 +1,26 @@
+# ------------------------------------------------------------------
+# justme-book-restaurant
+# L'indirizzo /booking/restaurant/ resta la pagina WordPress "Book Restaurant":
+# la cartella non ha una pagina indice, la richiesta passa a WordPress.
+# I file del sistema (widget.php, admin.php, api.php, ...) sono serviti normalmente.
+# ------------------------------------------------------------------
+DirectoryIndex disabled
+Options -Indexes
+
+# Alcuni hosting non passano a PHP l'intestazione Authorization (usata da pannello e MCP)
+<IfModule mod_setenvif.c>
+  SetEnvIf Authorization "(.+)" HTTP_AUTHORIZATION=$1
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^$ /index.php [L]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule . /index.php [L]
+</IfModule>
+
+# Blocca l'accesso diretto a file che non devono essere pubblici
+<FilesMatch "^(config\.sample\.php|config\.[a-z]+\.sample\.php|.*\.sqlite.*|.*\.md)$">
+  Require all denied
+</FilesMatch>

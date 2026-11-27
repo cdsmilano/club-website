@@ -1,0 +1,66 @@
+name: Operazioni sul server
+
+# File generato dal motore club-website (core/): non modificarlo qui, si aggiorna con core/tools/sync.sh.
+# Operazioni una tantum sul server di un locale (messa in linea, elenchi, ritorno al vecchio sito), guidate da
+# tools/golive/STEP: prima riga "<locale> <passo>"; il passo è il file tools/golive/<passo>.lftp (comandi lftp).
+# Nei comandi: /w è il repository, /out il sito composto per quel locale, /t una cartella temporanea.
+on:
+  push:
+    branches: [main]
+    paths: ['tools/golive/STEP']
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      id: ${{ steps.p.outputs.id }}
+      step: ${{ steps.p.outputs.step }}
+      secrets: ${{ steps.p.outputs.secrets }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Legge il passo
+        id: p
+        run: |
+          read -r VENUE STEP < tools/golive/STEP
+          jq -e --arg v "$VENUE" '.[] | select(.id == $v)' venues.json > v.json || { echo "::error::locale sconosciuto: $VENUE"; exit 1; }
+          [ -f "tools/golive/$STEP.lftp" ] || { echo "::error::passo sconosciuto: $STEP"; exit 1; }
+          { echo "id=$VENUE"; echo "step=$STEP"; echo "secrets=$(jq -r .secrets v.json)"; } >> "$GITHUB_OUTPUT"
+
+  golive:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Esegue il passo
+        env:
+          FTP_SERVER: ${{ secrets[format('{0}_FTP_SERVER', needs.plan.outputs.secrets)] }}
+          FTP_USERNAME: ${{ secrets[format('{0}_FTP_USERNAME', needs.plan.outputs.secrets)] }}
+          LFTP_PASSWORD: ${{ secrets[format('{0}_FTP_PASSWORD', needs.plan.outputs.secrets)] }}
+          VERIFY_CERT: ${{ vars.FTP_VERIFY_CERT || 'yes' }}
+        run: |
+          STEP="${{ needs.plan.outputs.step }}"; VENUE="${{ needs.plan.outputs.id }}"
+          echo "locale: $VENUE | passo: $STEP"
+          sh core/tools/assemble.sh . "$RUNNER_TEMP/out" "$VENUE" > /dev/null
+          {
+            cat <<EOF
+          set ftp:ssl-force true
+          set ftp:ssl-protect-data true
+          set ftp:passive-mode true
+          set ssl:verify-certificate $VERIFY_CERT
+          set ssl:priority NORMAL:-VERS-TLS1.3
+          set net:timeout 20
+          set net:max-retries 3
+          set net:reconnect-interval-base 5
+          open --user "$FTP_USERNAME" --env-password "ftp://$FTP_SERVER"
+          EOF
+            cat "tools/golive/$STEP.lftp"
+          } > "$RUNNER_TEMP/step.lftp"
+          mkdir -p "$RUNNER_TEMP/t"
+          docker run --rm --network host -e LFTP_PASSWORD -v "$PWD:/w" -v "$RUNNER_TEMP/out:/out:ro" -v "$RUNNER_TEMP/t:/t" -v "$RUNNER_TEMP/step.lftp:/step.lftp:ro" -w /w alpine:3.20 \
+            sh -c 'apk add -q --no-cache lftp && lftp -f /step.lftp'

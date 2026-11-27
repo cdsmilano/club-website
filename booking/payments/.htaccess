@@ -1,0 +1,9 @@
+# Link di pagamento: /booking/payments/<importo> oppure /booking/payments/<nickname>/<importo>
+# Tutti gli indirizzi passano da index.php.
+Options -Indexes
+DirectoryIndex index.php
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteRule ^ index.php [L]
+</IfModule>

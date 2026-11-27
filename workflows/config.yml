@@ -1,0 +1,112 @@
+name: "Config: file unico sul server"
+
+# File generato dal motore club-website (core/): non modificarlo qui, si aggiorna con core/tools/sync.sh.
+# Lavora sul config.php che sta sul server di un locale, senza mai stamparne il contenuto (core/tools/config/migrate.php).
+# Guidato da config/STEP: prima riga "<locale> <azione>" (la seconda riga è libera, serve solo a far ripartire il workflow):
+#   check   scarica il file, prova il risultato e stampa solo i NOMI delle voci (non carica nulla)
+#   apply   come check, poi salva la copia di riserva in data/config-backup/ e carica il file
+#   cleanup toglie un vecchio booking/restaurant/config.php (già salvato nelle copie di riserva)
+# config/add-<locale>.php       voci non riservate aggiunte alle prenotazioni solo se mancano
+# config/booking-<locale>.php   prima installazione di prenotazioni/link di pagamento: voci non riservate di partenza
+on:
+  push:
+    branches: [main]
+    paths: ['config/STEP']
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      id: ${{ steps.p.outputs.id }}
+      action: ${{ steps.p.outputs.action }}
+      secrets: ${{ steps.p.outputs.secrets }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Legge il passo
+        id: p
+        run: |
+          read -r VENUE ACTION < config/STEP
+          jq -e --arg v "$VENUE" '.[] | select(.id == $v)' venues.json > v.json || { echo "::error::locale sconosciuto: $VENUE"; exit 1; }
+          { echo "id=$VENUE"; echo "action=$ACTION"; echo "secrets=$(jq -r .secrets v.json)"; } >> "$GITHUB_OUTPUT"
+
+  step:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Esegue il passo
+        env:
+          FTP_SERVER: ${{ secrets[format('{0}_FTP_SERVER', needs.plan.outputs.secrets)] }}
+          FTP_USERNAME: ${{ secrets[format('{0}_FTP_USERNAME', needs.plan.outputs.secrets)] }}
+          LFTP_PASSWORD: ${{ secrets[format('{0}_FTP_PASSWORD', needs.plan.outputs.secrets)] }}
+          VERIFY_CERT: ${{ vars.FTP_VERIFY_CERT || 'yes' }}
+        run: |
+          VENUE="${{ needs.plan.outputs.id }}"; ACTION="${{ needs.plan.outputs.action }}"; 
+          DOMAIN=$(jq -r --arg v "$VENUE" '.[] | select(.id == $v) | .domain' venues.json); DIR=$(jq -r --arg v "$VENUE" '.[] | select(.id == $v) | .dir // "./httpdocs/"' venues.json); DIR=${DIR%/}
+          export LFTP_PASSWORD
+          case "$ACTION" in check|apply|cleanup) ;; *) echo "::error::azione sconosciuta: $ACTION"; exit 1 ;; esac
+          if [ -z "$FTP_SERVER" ] || [ -z "$FTP_USERNAME" ] || [ -z "$LFTP_PASSWORD" ]; then echo "::error::mancano le credenziali FTP di $VENUE"; exit 1; fi
+          echo "locale: $VENUE | azione: $ACTION"
+          T="$RUNNER_TEMP/cfg"; mkdir -p "$T"; TS=$(date -u +%Y%m%d-%H%M%S)
+          lhead() {
+            cat <<EOF2
+          set ftp:ssl-force true
+          set ftp:ssl-protect-data true
+          set ftp:passive-mode true
+          set ssl:verify-certificate $VERIFY_CERT
+          set ssl:priority NORMAL:-VERS-TLS1.3
+          set net:timeout 20
+          set net:max-retries 3
+          set net:reconnect-interval-base 5
+          open --user "$FTP_USERNAME" --env-password "ftp://$FTP_SERVER"
+          EOF2
+          }
+          { lhead; cat <<EOF2
+          set cmd:fail-exit yes
+          get $DIR/config.php -o /t/site.php
+          set cmd:fail-exit no
+          get $DIR/booking/restaurant/config.php -o /t/book.php
+          EOF2
+          } > "$T/get.lftp"
+          { lhead; cat <<EOF2
+          set cmd:fail-exit yes
+          mkdir -p -f $DIR/data/config-backup
+          put /t/site.php -o $DIR/data/config-backup/sito-$TS.php
+          put /t/out.php -o $DIR/config.php
+          set cmd:fail-exit no
+          put /t/book.php -o $DIR/data/config-backup/prenotazioni-$TS.php
+          cls -l $DIR/data/config-backup/
+          EOF2
+          } > "$T/put.lftp"
+          { lhead; cat <<EOF2
+          set cmd:fail-exit no
+          cls -l $DIR/data/config-backup/
+          rm $DIR/booking/restaurant/config.php
+          cls -l $DIR/booking/restaurant/config.php
+          EOF2
+          } > "$T/clean.lftp"
+          cat > "$T/run.sh" <<EOF2
+          set -e
+          apk add -q --no-cache lftp php83
+          if [ "$ACTION" = cleanup ]; then lftp -f /t/clean.lftp; exit 0; fi
+          lftp -f /t/get.lftp > /dev/null 2>&1 || true
+          [ -s /t/site.php ] || { echo "config.php del sito non scaricato"; exit 1; }
+          [ -s /t/book.php ] && BOOK=/t/book.php || BOOK=-
+          # prima installazione dei link di pagamento: né file delle prenotazioni né sezione "prenotazioni" nel file unico
+          if [ "\$BOOK" = - ] && ! grep -q "'prenotazioni' *=>" /t/site.php && [ -f /w/config/booking-$VENUE.php ]; then
+            sed "s/__CASUALE__/\$(head -c 20 /dev/urandom | od -An -tx1 | tr -d ' \\n')/" /w/config/booking-$VENUE.php > /t/newbook.php; BOOK=/t/newbook.php
+            echo "sezioni delle prenotazioni create dal modello config/booking-$VENUE.php"
+          fi
+          php83 /w/core/tools/config/migrate.php /t/site.php \$BOOK /t/out.php $DOMAIN /w/config/add-$VENUE.php
+          rm -f /t/newbook.php
+          php83 -l /t/out.php > /dev/null
+          if [ "$ACTION" = apply ]; then lftp -f /t/put.lftp; echo "file unico caricato"; fi
+          EOF2
+          docker run --rm --network host -e LFTP_PASSWORD -v "$PWD:/w:ro" -v "$T:/t" alpine:3.20 sh /t/run.sh
+          rm -rf "$T"

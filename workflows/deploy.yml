@@ -1,0 +1,107 @@
+name: Pubblica i siti
+
+# File generato dal motore club-website (core/): non modificarlo qui, si aggiorna con core/tools/sync.sh.
+# A ogni push su main compone il sito di ogni locale attivo (motore + file del marchio) e lo carica via FTPS.
+# Non tocca mai: config.php, data/, media/events/, booking/restaurant/data/.
+#
+# Locali: venues.json nella radice del repository. Per ogni locale:
+#   id        cartella in public/venues/
+#   domain    dominio pubblico
+#   secrets   prefisso dei secrets FTP: <PREFISSO>_FTP_SERVER, <PREFISSO>_FTP_USERNAME, <PREFISSO>_FTP_PASSWORD
+#   dir       cartella di destinazione sul server (predefinita ./httpdocs/)
+#   live      true = si pubblica; false = il locale viene saltato (es. vecchio sito ancora in linea)
+#   booking   true = carica anche il modulo prenotazioni e link di pagamento (/booking/)
+# Variabile del repository: FTP_VERIFY_CERT yes/no – verifica del certificato del server FTP (predefinito yes)
+
+on:
+  push:
+    branches: [main]
+    paths: ['public/**', 'core/**', 'venues.json', '.github/workflows/deploy.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      venues: ${{ steps.v.outputs.venues }}
+      any: ${{ steps.v.outputs.any }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Motore integro?
+        run: |
+          cd core && sha256sum --quiet -c MANIFEST && echo "core: $(cat VERSION)"
+      - name: Controllo sintassi PHP
+        run: find core/site core/booking public config -name '*.php' -not -path '*/vendor/*' -print0 2>/dev/null | xargs -0 -n1 php -l > /dev/null
+      - name: Locali attivi
+        id: v
+        run: |
+          # tra un lavoro e l'altro passano solo id e prefisso dei secrets: il dominio può coincidere con un secret e verrebbe scartato
+          V=$(jq -c '[.[] | select(.live == true) | {id, secrets}]' venues.json)
+          echo "venues=$V" >> "$GITHUB_OUTPUT"
+          echo "any=$(echo "$V" | jq 'length > 0')" >> "$GITHUB_OUTPUT"
+          echo "$V" | jq -r '.[] | "attivo: \(.id)"'
+
+  deploy:
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        venue: ${{ fromJSON(needs.plan.outputs.venues) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compone il sito
+        run: |
+          sh core/tools/assemble.sh . "$RUNNER_TEMP/out" "${{ matrix.venue.id }}"
+          STAMP="$(git rev-parse --short HEAD) $(date -u +%Y-%m-%dT%H:%MZ) · $(cat core/VERSION)"
+          echo "$STAMP" > "$RUNNER_TEMP/out/BUILD"
+          if [ -d "$RUNNER_TEMP/out/booking/restaurant" ]; then echo "$STAMP" > "$RUNNER_TEMP/out/booking/restaurant/BUILD"; fi
+
+      - name: Carica i file
+        env:
+          FTP_SERVER: ${{ secrets[format('{0}_FTP_SERVER', matrix.venue.secrets)] }}
+          FTP_USERNAME: ${{ secrets[format('{0}_FTP_USERNAME', matrix.venue.secrets)] }}
+          LFTP_PASSWORD: ${{ secrets[format('{0}_FTP_PASSWORD', matrix.venue.secrets)] }}
+          VERIFY_CERT: ${{ vars.FTP_VERIFY_CERT || 'yes' }}
+        run: |
+          if [ -z "$FTP_SERVER" ] || [ -z "$FTP_USERNAME" ] || [ -z "$LFTP_PASSWORD" ]; then
+            echo "::error::mancano i secrets ${{ matrix.venue.secrets }}_FTP_SERVER, ${{ matrix.venue.secrets }}_FTP_USERNAME, ${{ matrix.venue.secrets }}_FTP_PASSWORD"; exit 1
+          fi
+          REMOTE_DIR=$(jq -r --arg v "${{ matrix.venue.id }}" '.[] | select(.id == $v) | .dir // "./httpdocs/"' venues.json)
+          cat > "$RUNNER_TEMP/deploy.lftp" <<EOF
+          set cmd:fail-exit yes
+          set ftp:ssl-force true
+          set ftp:ssl-protect-data true
+          set ftp:passive-mode true
+          set ssl:verify-certificate $VERIFY_CERT
+          set ssl:priority NORMAL:-VERS-TLS1.3
+          set net:timeout 20
+          set net:max-retries 3
+          set net:reconnect-interval-base 5
+          open --user "$FTP_USERNAME" --env-password "ftp://$FTP_SERVER"
+          mirror --reverse --verbose --no-perms --parallel=2 --exclude ^config\.php$ --exclude ^data/ --exclude ^media/events/ --exclude ^booking/restaurant/config\.php$ --exclude ^booking/restaurant/data/ /out/ "$REMOTE_DIR"
+          EOF
+          docker run --rm --network host -e LFTP_PASSWORD \
+            -v "$RUNNER_TEMP/out:/out:ro" -v "$RUNNER_TEMP/deploy.lftp:/deploy.lftp:ro" alpine:3.20 \
+            sh -c 'apk add -q --no-cache lftp && lftp -f /deploy.lftp' | grep -v '^Transferring\|^Making\|^Removing' | tail -40
+
+      - name: Verifica che il sito risponda
+        run: |
+          DOMAIN=$(jq -r --arg v "${{ matrix.venue.id }}" '.[] | select(.id == $v) | .domain' venues.json)
+          BOOKING=$(jq -r --arg v "${{ matrix.venue.id }}" '.[] | select(.id == $v) | .booking // false' venues.json)
+          sleep 5
+          curl -fsS "https://$DOMAIN/api/health" | tee health.json
+          grep -q '"ok":true' health.json
+          if [ "$BOOKING" = "true" ]; then
+            echo; curl -sS --retry 3 --retry-delay 5 "https://$DOMAIN/booking/restaurant/api.php?action=health" | tee bhealth.json
+            grep -q '"ok":true' bhealth.json
+          fi

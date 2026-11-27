@@ -1,0 +1,17 @@
+# ------------------------------------------------------------------
+# justme-book-restaurant
+# La cartella fisica /booking/ esiste solo per contenere /booking/restaurant/.
+# Questo file restituisce a WordPress l'indirizzo /booking/ e tutte le sue
+# sottopagine (es. /booking/aperitif/), che altrimenti darebbero 403.
+# Le sottocartelle vere con un proprio index (es. /booking/club/) restano servite.
+# ------------------------------------------------------------------
+DirectoryIndex index.html index.php
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^$ /index.php [L]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule . /index.php [L]
+</IfModule>
