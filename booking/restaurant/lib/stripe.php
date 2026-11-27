@@ -129,7 +129,7 @@ function sync_from_session(array $session): ?array
 }
 
 // ---------- collegamento dell'account Stripe di Justme alla piattaforma CDS (OAuth, una volta sola) ----------
-function connect_redirect_uri(): string { return public_url() . '/connect.php'; }
+function connect_redirect_uri(): string { return restaurant_enabled() ? public_url() . '/connect.php' : payments_url() . '/connect'; }
 
 function connect_state(?int $ts = null): string
 {

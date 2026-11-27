@@ -5,8 +5,8 @@
  * Il link di partenza si genera dal pannello admin (pulsante "Collega Stripe"), quindi serve il codice admin.
  */
 declare(strict_types=1);
-define('JM_APP', true);
-require __DIR__ . '/lib/bootstrap.php';
+defined('JM_APP') || define('JM_APP', true);
+require_once __DIR__ . '/lib/bootstrap.php';
 
 header('X-Robots-Tag: noindex, nofollow');
 header('Referrer-Policy: no-referrer');
@@ -22,7 +22,7 @@ try {
     if (!preg_match('/^[A-Za-z0-9_]+$/', $code)) throw new JmError(400, 'Codice di autorizzazione mancante.');
     $acct = connect_exchange_code($code);
     $title = 'Account Stripe collegato';
-    $body = '<p>L\'account Stripe del ristorante è collegato alla piattaforma CDS. Ultimo passaggio: aggiungi questa riga in <code>config.php</code>:</p>'
+    $body = '<p>L\'account Stripe del locale è collegato alla piattaforma CDS. Ultimo passaggio: aggiungi questa riga in <code>config.php</code>:</p>'
         . '<pre>\'connect_account\' => \'' . htmlspecialchars($acct, ENT_QUOTES, 'UTF-8') . '\',</pre>'
         . '<p>Da quel momento i pagamenti passano dalla piattaforma CDS e la transaction fee arriva sul conto CDS.</p>';
 } catch (JmError $e) {
@@ -37,7 +37,7 @@ try {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<?php $lg = 'logo.png'; $vn = ''; try { $lg = (string) (cfg('logo_panel') ?: cfg('logo') ?: 'logo.png'); $vn = (string) cfg('venue_name'); } catch (Throwable $e) {} ?>
+<?php $lg = 'logo.png'; $vn = ''; $back = 'admin.php'; try { if (!restaurant_enabled()) { $back = payments_url() . '/admin/'; } $lg = (restaurant_enabled() ? '' : payments_url() . '/') . (string) (cfg('logo_panel') ?: cfg('logo') ?: 'logo.png'); $vn = (string) cfg('venue_name'); } catch (Throwable $e) {} ?>
 <title><?= $title ?><?= $vn !== '' ? ' · ' . htmlspecialchars($vn, ENT_QUOTES, 'UTF-8') : '' ?></title>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;600&display=swap" rel="stylesheet">
 <style>
@@ -56,7 +56,7 @@ try {
   <img src="<?= htmlspecialchars($lg, ENT_QUOTES, 'UTF-8') ?>" alt="<?= htmlspecialchars($vn, ENT_QUOTES, 'UTF-8') ?>">
   <h1><?= $title ?></h1>
   <?= $body ?>
-  <p><a href="admin.php">Torna al pannello</a></p>
+  <p><a href="<?= htmlspecialchars($back, ENT_QUOTES, 'UTF-8') ?>">Torna al pannello</a></p>
 </div>
 </body>
 </html>

@@ -6,6 +6,8 @@
  *   /booking/payments/?session_id=…  → ritorno da Stripe (esito)
  *   /booking/payments/admin/         → pannello dei pagamenti (locale senza ristorante)
  *   /booking/payments/webhook        → webhook Stripe (locale senza ristorante)
+ *   /booking/payments/connect        → ritorno dal collegamento Stripe Connect (locale senza ristorante)
+ *   /booking/payments/api.php        → API del pannello e della pagina (locale senza ristorante)
  */
 declare(strict_types=1);
 define('JM_APP', true);
@@ -26,9 +28,23 @@ try { $payOnly = !restaurant_enabled(); } catch (Throwable $e) { $payOnly = fals
 if ($payOnly && $seg === ['admin']) {
     if (!str_ends_with((string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH), '/')) { header('Location: ' . $base . '/admin/', true, 301); exit; }
     header_remove('Content-Security-Policy');
-    define('JM_ADMIN_BASE', $app . '/');   // i file del pannello (api, logo) restano nella cartella dell'applicazione
+    define('JM_ADMIN_BASE', $base . '/');   // api e logo si chiamano da /booking/payments/ (vedi .htaccess e le regole qui sotto)
     require dirname(__DIR__) . '/restaurant/admin.php';
     exit;
+}
+if ($payOnly && ($seg === ['api.php'] || $seg === ['connect'])) {
+    header_remove('Content-Security-Policy'); header_remove('Cache-Control'); header_remove('X-Robots-Tag'); header_remove('Referrer-Policy');
+    $_SERVER['SCRIPT_NAME'] = $app . ($seg === ['connect'] ? '/connect.php' : '/api.php');   // public_url() resta quello della cartella dell'applicazione
+    chdir(dirname(__DIR__) . '/restaurant');
+    require dirname(__DIR__) . '/restaurant/' . ($seg === ['connect'] ? 'connect.php' : 'api.php');
+    exit;
+}
+// immagini (logo) e librerie: di norma le serve il server (vedi .htaccess); senza regole di riscrittura passano da qui
+if ($payOnly && preg_match('#^(?:vendor/[A-Za-z0-9._/-]+|[A-Za-z0-9._-]+)\.(png|webp|jpg|svg|css|js)$#', $path, $m) && !str_contains($path, '..')
+    && is_file($f = dirname(__DIR__) . '/restaurant/' . $path) && ($m[1] !== 'js' && $m[1] !== 'css' || str_starts_with($path, 'vendor/'))) {
+    header_remove('Content-Security-Policy'); header_remove('Cache-Control'); header_remove('X-Robots-Tag');
+    header('Content-Type: ' . ['png' => 'image/png', 'webp' => 'image/webp', 'jpg' => 'image/jpeg', 'svg' => 'image/svg+xml', 'css' => 'text/css; charset=utf-8', 'js' => 'application/javascript; charset=utf-8'][$m[1]]);
+    header('Cache-Control: public, max-age=86400'); readfile($f); exit;
 }
 if ($payOnly && $seg === ['webhook']) {
     header_remove('Content-Security-Policy');
@@ -37,6 +53,7 @@ if ($payOnly && $seg === ['webhook']) {
     exit;
 }
 
+$pub = $payOnly ? $base : $app;   // da dove la pagina chiama api, librerie e logo
 $lang = isset($_GET['lang']) ? lang_of($_GET['lang']) : (preg_match('/^\s*it\b/i', (string) ($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? 'it')) ? 'it' : 'en');
 $amount = null; $issuer = ''; $valid = false; $configured = false;
 try {
@@ -90,7 +107,7 @@ $T = $lang === 'en' ? [
 ];
 $e = static fn ($s) => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8');
 $money = static fn (float $n) => eur_fmt($n, $lang);
-$js = ['api' => $app . '/api.php', 'vendor' => $app . '/vendor/intl-tel-input', 'lang' => $lang, 'amount' => $amount, 'issuer' => $issuer, 'pk' => $pk, 'acct' => $acct,
+$js = ['api' => $pub . '/api.php', 'vendor' => $pub . '/vendor/intl-tel-input', 'lang' => $lang, 'amount' => $amount, 'issuer' => $issuer, 'pk' => $pk, 'acct' => $acct,
     'countries' => $countries, 'today' => rome_today(), 'sessionId' => $returning ? (string) $_GET['session_id'] : null, 'T' => $T];
 ?><!doctype html>
 <html lang="<?= $lang ?>">
@@ -110,7 +127,7 @@ $js = ['api' => $app . '/api.php', 'vendor' => $app . '/vendor/intl-tel-input', 
 <meta name="twitter:card" content="summary">
 <link rel="icon" type="image/png" href="<?= $e($base) ?>/<?= $e($shareFile) ?>?v=2">
 <link rel="apple-touch-icon" href="<?= $e($base) ?>/<?= $e($shareFile) ?>?v=2">
-<link rel="stylesheet" href="<?= $e($app) ?>/vendor/intl-tel-input/css/intlTelInput.min.css">
+<link rel="stylesheet" href="<?= $e($pub) ?>/vendor/intl-tel-input/css/intlTelInput.min.css">
 <style>
   @font-face { font-family: Jost; font-weight: 100 900; font-display: swap; src: url(/assets/fonts/jost-latin-wght-normal.woff2) format('woff2'); }
   @font-face { font-family: Anton; font-weight: 400; font-display: swap; src: url(/assets/fonts/anton-latin-400-normal.woff2) format('woff2'); }
@@ -168,7 +185,7 @@ $js = ['api' => $app . '/api.php', 'vendor' => $app . '/vendor/intl-tel-input', 
 </head>
 <body>
 <div class="wrap">
-  <a class="logo" href="/"><img src="<?= $e($app) ?>/<?= $e($logoFile) ?>" alt="<?= $e($venue) ?>"></a>
+  <a class="logo" href="/"><img src="<?= $e($pub) ?>/<?= $e($logoFile) ?>" alt="<?= $e($venue) ?>"></a>
   <div class="card">
 <?php if ($returning): ?>
     <div class="result" id="result"><div class="icon">…</div><h1><?= $e($T['pendTitle']) ?></h1><p><?= $e($T['wait']) ?></p></div>
@@ -200,7 +217,7 @@ $js = ['api' => $app . '/api.php', 'vendor' => $app . '/vendor/intl-tel-input', 
   </div>
   <p class="foot"><strong><?= $e($venue) ?></strong><br><?= $e((string) cfg('venue_address')) ?><br><a href="tel:<?= $e(preg_replace('/[^\d+]/', '', (string) cfg('venue_phone'))) ?>"><?= $e((string) cfg('venue_phone')) ?></a> · <a href="mailto:<?= $e((string) cfg('venue_email')) ?>"><?= $e((string) cfg('venue_email')) ?></a></p>
 </div>
-<script src="<?= $e($app) ?>/vendor/intl-tel-input/js/intlTelInput.min.js"></script>
+<script src="<?= $e($pub) ?>/vendor/intl-tel-input/js/intlTelInput.min.js"></script>
 <script>
 (() => {
   const C = <?= json_encode($js, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP) ?>;

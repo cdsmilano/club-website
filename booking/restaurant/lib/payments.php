@@ -53,6 +53,8 @@ function payments_max_eur(): int
 }
 /** Indirizzo pubblico della cartella dei link di pagamento (accanto a /booking/restaurant) */
 function payments_url(): string { return dirname(public_url()) . '/payments'; }
+/** Indirizzo pubblico mostrato a clienti e operatori: nei locali senza ristorante tutto sta sotto /booking/payments */
+function front_url(): string { return restaurant_enabled() ? public_url() : payments_url(); }
 
 /**
  * Commissione per CDS su un link di pagamento: quota fissa (payments_fee_eur) più percentuale sull'importo

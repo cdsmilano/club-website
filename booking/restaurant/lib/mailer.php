@@ -397,7 +397,7 @@ function eur_fmt(float $n, string $lang): string
 /** Impaginazione comune: fondo nero, pannello #141618, oro #9F8A6B, logo */
 function mail_layout(string $innerHtml, string $lang): string
 {
-    $logo = h(public_url() . '/' . asset_name('logo', 'logo.png'));
+    $logo = h(front_url() . '/' . asset_name('logo', 'logo.png'));
     $venue = h((string) cfg('venue_name'));
     $addr = h((string) cfg('venue_address'));
     $phone = h((string) cfg('venue_phone'));
