@@ -61,7 +61,8 @@ if venue == 'milano':
     for s_, n in ((32, 'favicon-32.png'), (192, 'icon-192.png'), (180, 'apple-touch-icon.png'), (512, 'icon-512.png')):
         sq_.resize((s_, s_), Image.LANCZOS).save(out / n, optimize=True)
     wide = [768, 1280, 1920]
-    webp('hero-club', 'club.jpg', wide, ratio=16 / 9, focus=(0.5, 0.35), q=64)
+    webp('hero-club', 'header.png', wide, ratio=16 / 9, focus=(0.5, 0.55), q=70)     # la pista illuminata
+    webp('club-night', 'club.jpg', wide, ratio=16 / 9, focus=(0.5, 0.35), q=64)       # serata con le fontane luminose: solo per i tavoli
     webp('hero-aperitif', 'esterno.jpg', wide, ratio=16 / 9, focus=(0.5, 0.55), q=56)
     webp('corporate', 'ristorante.jpg', wide, ratio=16 / 9, focus=(0.5, 0.6), q=68)
     webp('club-floor', 'header.jpg', wide, ratio=16 / 9, focus=(0.5, 0.6), q=66)
