@@ -21,3 +21,12 @@ Ogni locale può avere un proprio flyer fisso (per Milano "We are open every day
 così il riquadro non resta mai vuoto. Si imposta in `venue.php` con la voce `fixed_flyer` e due immagini verticali 9:16 in
 `media/` (`<nome>-540.webp` e `<nome>-1080.webp`). Se il locale non lo ha, il sito mostra il flyer con il logo
 (`media/flyer-default-540.webp` e `-1080.webp`), ma solo quando non c'è nessuna serata in programma.
+
+## Orari e giorni di apertura (`hours` nella scheda)
+
+```php
+'hours' => ['opens' => '19:30', 'closes' => '05:00', 'days' => ['Friday', 'Saturday'], 'event_days' => true],
+```
+
+`days` sono i giorni sempre aperti. Con `event_days => true` ogni evento in calendario in un altro giorno viene dichiarato a
+Google come apertura straordinaria di quella data, con gli stessi orari: basta inserire l'evento, i giorni non si toccano.

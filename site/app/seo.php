@@ -86,6 +86,20 @@ function seo_jsonld(array $page): string
             // locale stagionale: gli orari valgono solo nel periodo di apertura
             + (!empty($v['season']['from']) && !empty($v['season']['to']) ? ['validFrom' => $v['season']['from'], 'validThrough' => $v['season']['to']] : [])];
     }
+    // aperture straordinarie: con 'event_days' => true negli orari, ogni evento in un giorno fuori dai giorni fissi
+    // viene dichiarato come apertura di quella data, con gli stessi orari
+    if (!empty($v['hours']['event_days']) && !empty($v['hours']['opens']) && !empty($v['hours']['closes']) && feature('club')) {
+        require_once __DIR__ . '/events.php';
+        $fixed = (array) ($v['hours']['days'] ?? []);
+        $extra = [];
+        foreach (events_upcoming() as $ev) {
+            $d = (string) ($ev['date'] ?? '');
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) || isset($extra[$d]) || in_array(date('l', strtotime($d)), $fixed, true)) continue;
+            $extra[$d] = ['@type' => 'OpeningHoursSpecification', 'validFrom' => $d, 'validThrough' => $d, 'opens' => $v['hours']['opens'], 'closes' => $v['hours']['closes']];
+            if (count($extra) >= 20) break;
+        }
+        if ($extra) $biz['specialOpeningHoursSpecification'] = array_values($extra);
+    }
     if (feature('restaurant')) {
         $biz['servesCuisine'] = $v['cuisine'] ?? ['Italian'];
         $biz['acceptsReservations'] = restaurant_online() ? url('booking-restaurant', [], lang(), true) : 'True';   // solo per telefono: si prenota, ma non online
