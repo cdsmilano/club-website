@@ -36,7 +36,12 @@ function api_authorized(): bool
 function api_require_token(): void
 {
     if (strlen((string) cfg('api_token')) < 24) json_out(['error' => 'API non attiva: imposta api_token (almeno 24 caratteri) in config.php'], 503);
-    if (!api_authorized()) { usleep(300000); json_out(['error' => 'Non autorizzato'], 401); }
+    if (!api_authorized()) {
+        usleep(300000);
+        // dice solo SE il token è arrivato: distingue un token sbagliato da un'intestazione che il server non inoltra
+        $got = trim((string) ($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? $_SERVER['HTTP_X_API_TOKEN'] ?? '')) !== '';
+        json_out(['error' => 'Non autorizzato', 'reason' => strlen((string) cfg('api_token')) < 24 ? 'api_token non impostato sul sito' : ($got ? 'token ricevuto ma diverso da api_token' : 'nessun token ricevuto dal sito')], 401);
+    }
 }
 
 /** Dati della richiesta: JSON oppure campi del form */
