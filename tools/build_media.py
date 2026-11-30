@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Ottimizza i media di un locale: immagini → WebP a più larghezze, video → MP4 720p senza audio + poster.
 
-Uso:  python3 tools/build_media.py <cartella originali> <locale>      (es. ~/originali-milano milano)
+Uso:  python3 core/tools/build_media.py <cartella originali> <locale>   (dalla radice del repository del marchio)
+Le immagini finiscono in public/venues/<locale>/media/ del repository da cui si lancia il comando.
 Gli originali NON stanno nel repository: sono i file caricati su WordPress (wp-content/uploads).
 """
 import subprocess, sys
@@ -9,7 +10,8 @@ from pathlib import Path
 from PIL import Image
 
 src = Path(sys.argv[1]); venue = sys.argv[2]
-out = Path(__file__).resolve().parent.parent / 'public' / 'venues' / venue / 'media'
+out = Path.cwd() / 'public' / 'venues' / venue / 'media'
+if not (Path.cwd() / 'public' / 'venues' / venue).is_dir(): sys.exit(f'lancia il comando dalla radice del repository del marchio: non trovo public/venues/{venue}')
 out.mkdir(parents=True, exist_ok=True)
 
 def flat(im, bg=(0, 0, 0)):
@@ -23,9 +25,10 @@ def crop_ratio(im, ratio, focus=(0.5, 0.5)):
         nw = int(h * ratio); x = int((w - nw) * focus[0]); return im.crop((x, 0, x + nw, h))
     nh = int(w / ratio); y = int((h - nh) * focus[1]); return im.crop((0, y, w, y + nh))
 
-def webp(name, source, widths, ratio=None, focus=(0.5, 0.5), q=78):
+def webp(name, source, widths, ratio=None, focus=(0.5, 0.5), q=78, dim=0):
     im = flat(Image.open(src / source))
     if ratio: im = crop_ratio(im, ratio, focus)
+    if dim: im = Image.blend(im, Image.new('RGB', im.size, (0, 0, 0)), dim)   # scurisce: serve quando sopra c'è un titolo bianco
     for w in widths:
         r = im.resize((w, round(im.size[1] * w / im.size[0])), Image.LANCZOS)
         p = out / f'{name}-{w}.webp'; r.save(p, 'WEBP', quality=q, method=6)
@@ -61,7 +64,7 @@ if venue == 'milano':
     for s_, n in ((32, 'favicon-32.png'), (192, 'icon-192.png'), (180, 'apple-touch-icon.png'), (512, 'icon-512.png')):
         sq_.resize((s_, s_), Image.LANCZOS).save(out / n, optimize=True)
     wide = [768, 1280, 1920]
-    webp('hero-club', 'header.png', wide, ratio=16 / 9, focus=(0.5, 0.55), q=70)     # la pista illuminata
+    webp('hero-club', 'header.png', wide, ratio=16 / 9, focus=(0.5, 0.55), q=70, dim=0.28)     # la pista illuminata
     webp('club-night', 'club.jpg', wide, ratio=16 / 9, focus=(0.5, 0.35), q=64)       # serata con le fontane luminose: solo per i tavoli
     webp('hero-aperitif', 'esterno.jpg', wide, ratio=16 / 9, focus=(0.5, 0.55), q=56)
     webp('corporate', 'ristorante.jpg', wide, ratio=16 / 9, focus=(0.5, 0.6), q=68)
