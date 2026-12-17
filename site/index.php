@@ -31,6 +31,7 @@ if ($path === 'robots.txt') seo_robots();
 if ($path === 'sitemap.xml') seo_sitemap();
 if ($path === 'api' || str_starts_with($path, 'api/')) { require __DIR__ . '/app/api.php'; api_handle(substr($path, 4) ?: 'health'); }
 if ($path === 'contact') { require __DIR__ . '/app/contact.php'; contact_handle(); }
+if ($path === 'form-challenge') { require __DIR__ . '/app/contact.php'; form_challenge_handle(); }
 if ($path === 'newsletter') { require __DIR__ . '/app/contact.php'; newsletter_handle(); }
 if ($path === 'index.php') { header('Location: ' . url('home'), true, 301); exit; }
 

@@ -3,7 +3,8 @@
  * Modulo contatti: POST /contact (JSON) → email al locale (HTML con logo e colori del sito) + copia nel registro dei messaggi.
  * Mailing list: POST /newsletter (JSON) e consenso marketing del modulo contatti → registro degli iscritti + Mailchimp (se configurato).
  * Antispam senza captcha: campo trappola, firma a tempo (il modulo deve restare aperto almeno 3 secondi),
- * limite di invii per indirizzo IP.
+ * richiesta dalla stessa origine, sfida monouso con un piccolo calcolo fatto dal browser (GET /form-challenge),
+ * dominio dell'email esistente, limiti di invii per indirizzo IP e complessivi. I rifiuti finiscono in data/guard.log (senza email).
  */
 declare(strict_types=1);
 
@@ -288,12 +289,95 @@ function subscribers_all(): array
 }
 
 /** Controlli antispam comuni ai due moduli. Restituisce false se la richiesta va ignorata in silenzio (bot). */
-function contact_guard(array $in): bool
+function contact_guard(array $in, string $bucket = 'contact'): bool
 {
     $age = contact_token_age((string) ($in['token'] ?? ''));
-    if (trim((string) ($in['website'] ?? '')) !== '' || ($age !== null && $age < 3)) return false;
-    if ($age === null || $age > 6 * 3600) json_out(['error' => t('contact.err_expired')], 400);
+    if (trim((string) ($in['website'] ?? '')) !== '') { guard_log($bucket, 'trappola'); return false; }
+    if ($age !== null && $age < 3) { guard_log($bucket, 'troppo veloce'); return false; }
+    if ($age === null || $age > 6 * 3600) { guard_log($bucket, 'gettone'); json_out(['error' => t('contact.err_expired')], 400); }
+    if (!form_same_origin()) { guard_log($bucket, 'origine'); json_out(['error' => t('contact.err_generic')], 400); }
+    $why = form_proof_check($in);
+    if ($why !== '') { guard_log($bucket, 'sfida: ' . $why); json_out(['error' => t('contact.err_expired'), 'renew' => true], 400); }
     return true;
+}
+
+// ------------------------------------------------------------------ antispam: sfida monouso, origine, dominio email, registro
+const FORM_POW_BITS = 12;        // zeri iniziali richiesti all'impronta: qualche migliaio di tentativi, una frazione di secondo nel browser
+const FORM_CHALLENGE_TTL = 1800; // secondi di validità di una sfida
+
+/** Registro dei rifiuti (mai l'email): serve a capire quanti bot arrivano e dove si fermano */
+function guard_log(string $bucket, string $reason): void
+{
+    $f = data_dir() . '/guard.log';
+    if (@filesize($f) > 1048576) @rename($f, $f . '.1');
+    @file_put_contents($f, gmdate('c') . "\t" . $bucket . "\t" . $reason . "\t" . substr(hash('sha256', client_ip() . site_secret()), 0, 10) . "\n", FILE_APPEND | LOCK_EX);
+    @chmod($f, 0600);
+}
+
+/** La richiesta deve partire da una pagina del sito stesso (i browser lo dichiarano; un programma che scrive da fuori no) */
+function form_same_origin(): bool
+{
+    $host = preg_replace('/:\d+$/', '', strtolower((string) ($_SERVER['HTTP_HOST'] ?? '')));
+    $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+    if ($origin !== '' && strtolower((string) parse_url($origin, PHP_URL_HOST)) !== $host) return false;
+    $site = strtolower((string) ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? ''));
+    return $site === '' || $site === 'same-origin';
+}
+
+/** GET /form-challenge → sfida firmata e monouso che il browser deve risolvere prima di inviare un modulo */
+function form_challenge_handle(): never
+{
+    if (!rate_ok('challenge', client_ip(), 60, 3600)) json_out(['error' => t('newsletter.err_rate')], 429);
+    $ts = (string) time(); $id = bin2hex(random_bytes(8));
+    json_out(['challenge' => $ts . '.' . $id . '.' . substr(hash_hmac('sha256', "challenge|$ts|$id", site_secret()), 0, 24), 'bits' => FORM_POW_BITS]);
+}
+
+/** [id, età in secondi] di una sfida autentica, altrimenti null */
+function form_challenge_parse(string $c): ?array
+{
+    [$ts, $id, $sig] = explode('.', $c, 3) + ['', '', ''];
+    if (!ctype_digit($ts) || !preg_match('/^[a-f0-9]{16}$/', $id) || !hash_equals(substr(hash_hmac('sha256', "challenge|$ts|$id", site_secret()), 0, 24), $sig)) return null;
+    return [$id, time() - (int) $ts];
+}
+
+/** Controlla sfida e soluzione senza consumarla. '' se va bene, altrimenti il motivo (per il registro). */
+function form_proof_check(array $in): string
+{
+    $c = (string) ($in['challenge'] ?? ''); $nonce = (string) ($in['nonce'] ?? '');
+    if ($c === '') return 'assente';
+    $p = form_challenge_parse($c);
+    if ($p === null) return 'firma';
+    if ($p[1] < 0 || $p[1] > FORM_CHALLENGE_TTL) return 'scaduta';
+    if (!preg_match('/^\d{1,9}$/', $nonce)) return 'soluzione mancante';
+    $bin = hash('sha256', $c . ':' . $nonce, true); $bits = 0;
+    foreach (str_split($bin) as $ch) { $b = ord($ch); if ($b === 0) { $bits += 8; continue; } while (($b & 0x80) === 0) { $bits++; $b <<= 1; } break; }
+    return $bits >= FORM_POW_BITS ? '' : 'soluzione errata';
+}
+
+/** Consuma la sfida: true la prima volta, false se era già stata usata (ogni sfida vale per un solo invio) */
+function form_proof_consume(array $in): bool
+{
+    $p = form_challenge_parse((string) ($in['challenge'] ?? ''));
+    if ($p === null) return false;
+    $fh = @fopen(data_dir() . '/challenges-used.json', 'c+');
+    if (!$fh) return true;
+    flock($fh, LOCK_EX);
+    $all = json_decode((string) stream_get_contents($fh), true) ?: [];
+    $now = time();
+    $all = array_filter($all, static fn ($t) => $t > $now - FORM_CHALLENGE_TTL - 60);
+    $fresh = !isset($all[$p[0]]);
+    $all[$p[0]] = $now;
+    ftruncate($fh, 0); rewind($fh); fwrite($fh, json_encode($all)); flock($fh, LOCK_UN); fclose($fh);
+    return $fresh;
+}
+
+/** Il dominio dell'email deve poter ricevere posta. Se il DNS non risponde affatto non si blocca nessuno. */
+function email_domain_ok(string $email): bool
+{
+    $domain = substr((string) strrchr($email, '@'), 1);
+    if ($domain === '' || !function_exists('checkdnsrr')) return true;
+    if (@checkdnsrr($domain . '.', 'MX') || @checkdnsrr($domain . '.', 'A') || @checkdnsrr($domain . '.', 'AAAA')) return true;
+    return !@checkdnsrr('gmail.com.', 'MX');   // DNS fuori uso: meglio accettare
 }
 
 function newsletter_handle(): never
@@ -303,9 +387,14 @@ function newsletter_handle(): never
     if (!is_array($in)) $in = $_POST;
     lang(in_array($in['lang'] ?? '', JM_LANGS, true) ? $in['lang'] : JM_LANGS[0]);
     $email = strtolower(trim((string) ($in['email'] ?? '')));
-    if (!contact_guard($in)) json_out(['ok' => true, 'message' => t('newsletter.ok')]);
+    if (!contact_guard($in, 'newsletter')) json_out(['ok' => true, 'message' => t('newsletter.ok')]);
     if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 160 || preg_match('/[\r\n]/', $email)) json_out(['error' => t('contact.err_email'), 'field' => 'email'], 400);
-    if (!rate_ok('newsletter', client_ip(), 5, 3600)) json_out(['error' => t('newsletter.err_rate')], 429);
+    if (!email_domain_ok($email)) { guard_log('newsletter', 'dominio email'); json_out(['error' => t('contact.err_email'), 'field' => 'email'], 400); }
+    // limiti: per indirizzo IP (ora e giorno) e complessivo del sito, contro le iscrizioni a raffica da molti indirizzi
+    if (!rate_ok('newsletter', client_ip(), 5, 3600) || !rate_ok('newsletterday', client_ip(), 15, 86400) || !rate_ok('newsletterall', 'all', 40, 3600)) {
+        guard_log('newsletter', 'limite'); json_out(['error' => t('newsletter.err_rate')], 429);
+    }
+    if (!form_proof_consume($in)) { guard_log('newsletter', 'sfida: già usata'); json_out(['error' => t('contact.err_expired'), 'renew' => true], 400); }
     $sub = subscriber_add($email, '', '', '', 'newsletter', t('newsletter.consent_plain'));
     if (!$sub['saved'] && $sub['mailchimp'] !== 'ok') json_out(['error' => t('contact.err_generic')], 502);
     newsletter_confirm_customer($email);   // benvenuto al cliente; se non parte l'iscrizione resta valida
@@ -337,7 +426,9 @@ function contact_handle(): never
     if (mb_strlen($message) < 5 || mb_strlen($message) > 5000) json_out(['error' => t('contact.err_message'), 'field' => 'message'], 400);
     if (($in['privacy'] ?? false) !== true && ($in['privacy'] ?? '') !== 'on') json_out(['error' => t('contact.err_privacy'), 'field' => 'privacy'], 400);
     if (preg_match('/[\r\n]/', $name . $email)) json_out(['error' => t('contact.err_generic')], 400);
-    if (!rate_ok('contact', client_ip(), 5, 3600)) json_out(['error' => t('contact.err_rate')], 429);
+    if (!email_domain_ok($email)) { guard_log('contact', 'dominio email'); json_out(['error' => t('contact.err_email'), 'field' => 'email'], 400); }
+    if (!rate_ok('contact', client_ip(), 5, 3600)) { guard_log('contact', 'limite'); json_out(['error' => t('contact.err_rate')], 429); }
+    if (!form_proof_consume($in)) { guard_log('contact', 'sfida: già usata'); json_out(['error' => t('contact.err_expired'), 'renew' => true], 400); }
 
     // alcuni argomenti hanno un destinatario proprio, definito nella scheda del locale (contact_routes); gli altri vanno a contact_to
     $to = (string) (venue("contact_routes.$topic") ?: cfg('contact_to') ?: venue('email'));

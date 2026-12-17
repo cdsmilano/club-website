@@ -196,6 +196,43 @@
     io.observe(mapEl);
   }
 
+  /* ---------- antispam dei moduli: sfida monouso risolta dal browser ----------
+     Al primo tocco del modulo si chiede una sfida al sito e si cerca il numero che la risolve (una frazione di secondo);
+     all'invio si allegano sfida e soluzione. Un programma che scrive al sito senza eseguire la pagina non le ha. */
+  const formProof = (form) => {
+    let job = null;
+    const solve = async () => {
+      const res = await fetch(new URL('form-challenge', form.action), { headers: { Accept: 'application/json' }, cache: 'no-store' });
+      const d = await res.json();
+      if (!res.ok || !d.challenge) throw new Error('challenge');
+      const enc = new TextEncoder();
+      for (let n = 0; n < 5e6; n++) {
+        const h = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(d.challenge + ':' + n)));
+        let bits = 0;
+        for (const b of h) { if (b === 0) { bits += 8; continue; } bits += Math.clz32(b) - 24; break; }
+        if (bits >= d.bits) return { challenge: d.challenge, nonce: String(n) };
+      }
+      throw new Error('challenge');
+    };
+    const get = () => (job ||= solve().catch(() => { job = null; return null; }));
+    ['focusin', 'pointerdown'].forEach((ev) => form.addEventListener(ev, get, { once: true }));
+    return { get, reset: () => { job = null; } };
+  };
+  /* invio di un modulo con la prova allegata; se il sito chiede una sfida nuova si riprova una volta */
+  const postForm = async (form, proof, fields) => {
+    for (let attempt = 0; ; attempt++) {
+      const p = await proof.get();
+      const res = await fetch(form.action, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ ...fields, ...(p || {}) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) { proof.reset(); return { res, data }; }
+      if (data.renew) { proof.reset(); if (attempt === 0) continue; }
+      return { res, data };
+    }
+  };
+
   /* ---------- modulo contatti ---------- */
   const form = $('#contact-form');
   if (form) {
@@ -251,6 +288,7 @@
       return digits.length >= 6 && digits.length <= 14 ? { phone: '+' + c.dialCode + digits.replace(/^0+(?=\d{6,})/, c.iso2 === 'it' ? '$&' : ''), country: c.iso2 } : null;
     };
 
+    const proof = formProof(form);
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const f = form.elements;
@@ -267,12 +305,8 @@
       const label = btn.textContent;
       btn.disabled = true; btn.textContent = form.dataset.sending; say('');
       try {
-        const res = await fetch(form.action, {
-          method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ name: f.name.value, email: f.email.value, phone: tel.phone, country: tel.country, message: f.message.value, privacy: true,
-            marketing: f.marketing.checked, website: f.website.value, token: f.token.value, topic: form.dataset.topic, lang: JM.lang, page: location.pathname }),
-        });
-        const data = await res.json().catch(() => ({}));
+        const { res, data } = await postForm(form, proof, { name: f.name.value, email: f.email.value, phone: tel.phone, country: tel.country, message: f.message.value, privacy: true,
+          marketing: f.marketing.checked, website: f.website.value, token: f.token.value, topic: form.dataset.topic, lang: JM.lang, page: location.pathname });
         if (!res.ok || !data.ok) { if (data.field) mark(data.field, true); say(data.error || form.dataset.error, 'error'); return; }
         const subscribed = f.marketing.checked;
         form.reset();
@@ -290,6 +324,7 @@
   if (news) {
     const nmsg = $('#newsletter-msg'), nbtn = $('button[type="submit"]', news);
     const nsay = (text, kind) => { nmsg.textContent = text || ''; nmsg.className = 'form__msg' + (kind ? ' is-' + kind : ''); };
+    const nproof = formProof(news);
     news.addEventListener('submit', async (e) => {
       e.preventDefault();
       const f = news.elements;
@@ -297,11 +332,7 @@
       const label = nbtn.textContent;
       nbtn.disabled = true; nbtn.textContent = news.dataset.sending; nsay('');
       try {
-        const res = await fetch(news.action, {
-          method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ email: f.email.value, website: f.website.value, token: f.token.value, lang: JM.lang, page: location.pathname }),
-        });
-        const data = await res.json().catch(() => ({}));
+        const { res, data } = await postForm(news, nproof, { email: f.email.value, website: f.website.value, token: f.token.value, lang: JM.lang, page: location.pathname });
         if (!res.ok || !data.ok) { nsay(data.error || news.dataset.error, 'error'); return; }
         news.reset();
         nsay(data.message, 'ok');

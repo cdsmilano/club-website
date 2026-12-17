@@ -149,6 +149,9 @@ Vedi `public/venues/_template/LEGGIMI.md`.
 - **Modulo contatti** (`parts/contact.php`, `POST /contact`): tutti i campi obbligatori, telefono con prefisso internazionale obbligatorio
   (libreria `assets/vendor/intl-tel-input`, la stessa della prenotazione ristorante); il paese è ricavato dal prefisso.
   Al locale arriva un'email HTML con logo e colori del sito; al cliente una copia di conferma nella sua lingua.
+- **Antispam dei due moduli** (senza captcha visibile): campo trappola, modulo aperto da almeno 3 secondi, richiesta dalla stessa origine,
+  sfida monouso `GET /form-challenge` risolta dal browser al primo tocco del modulo (valida 30 minuti, un solo invio), dominio dell'email
+  esistente, limiti per indirizzo IP e complessivi. I rifiuti sono contati in `data/guard.log` (data, modulo, motivo; mai l'email).
 - **Consenso marketing** (facoltativo) e **modulo newsletter** nel piè di pagina (`POST /newsletter`, solo email): l'iscritto viene salvato in
   `data/subscribers-<locale>.jsonl` (con data, testo del consenso e provenienza) e, se in `config.php` ci sono `mailchimp_api_key` e
   `mailchimp_list_id`, aggiunto al pubblico Mailchimp con le etichette del locale e della provenienza. Chi si iscrive riceve un'email di benvenuto.
